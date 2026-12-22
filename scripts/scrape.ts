@@ -28,6 +28,8 @@ const USER_AGENT =
 
 const ATTEMPTS = 10;
 const RETRY_DELAY_MS = 60_000;
+// A stalled request would hold the shared deploy queue.
+const REQUEST_TIMEOUT_MS = 30_000;
 
 const GOOGLE_MAPS_COORDS_RE =
   /maps\.google\.com\/maps\?q=([\d.-]+),([\d.-]+)/;
@@ -52,6 +54,7 @@ function parseCoordinates(
 async function fetchHtml(url: string): Promise<string> {
   const response = await fetch(url, {
     headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
@@ -131,7 +134,10 @@ function parsePharmacies(html: string, province: string): Pharmacy[] {
 async function fetchDutyCard(
   url: string,
 ): Promise<{ dutyDate: string; phones: string[] }> {
-  const response = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
+  const response = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   const match = response.url.match(/\/Nobet\/(\d{4})(\d{2})(\d{2})-/);
   if (!response.ok || !match) {
     throw new Error(
