@@ -9,16 +9,18 @@
  *    they go straight to the network.
  */
 
-const VERSION = "v4";
+const VERSION = "v5";
 const SHELL_CACHE = `eczane-shell-${VERSION}`;
 const RUNTIME_CACHE = `eczane-runtime-${VERSION}`;
 
 const SHELL_ASSETS = [
   "/",
-  "/antalya",
-  "/en/antalya",
-  "/ru/antalya",
-  "/de/antalya",
+  // With the slash: the host redirects the bare path, and a browser rejects a
+  // cached redirect as a page.
+  "/antalya/",
+  "/en/antalya/",
+  "/ru/antalya/",
+  "/de/antalya/",
   "/manifest.webmanifest",
   "/favicon.ico",
   "/favicon.svg",
@@ -67,10 +69,12 @@ async function networkFirst(request) {
     if (response && response.ok) cache.put(request, response.clone());
     return response;
   } catch (err) {
-    // Runtime first: the shell cache holds the page from install day.
-    const cached =
-      (await cache.match(request)) ?? (await caches.match(request));
-    if (cached) return cached;
+    // Links use the bare path, but pages are cached under the slashed one.
+    for (const key of [request, `${request.url}/`]) {
+      // Runtime first: the shell cache holds the page from install day.
+      const cached = (await cache.match(key)) ?? (await caches.match(key));
+      if (cached) return cached;
+    }
     throw err;
   }
 }
