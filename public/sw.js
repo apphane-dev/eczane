@@ -9,7 +9,7 @@
  *    they go straight to the network.
  */
 
-const VERSION = "v3";
+const VERSION = "v4";
 const SHELL_CACHE = `eczane-shell-${VERSION}`;
 const RUNTIME_CACHE = `eczane-runtime-${VERSION}`;
 
@@ -67,7 +67,9 @@ async function networkFirst(request) {
     if (response && response.ok) cache.put(request, response.clone());
     return response;
   } catch (err) {
-    const cached = await caches.match(request);
+    // Runtime first: the shell cache holds the page from install day.
+    const cached =
+      (await cache.match(request)) ?? (await caches.match(request));
     if (cached) return cached;
     throw err;
   }

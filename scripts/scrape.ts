@@ -13,8 +13,11 @@
 import * as cheerio from "cheerio";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { getCity } from "../src/lib/cities.ts";
+import { extractText } from "unpdf";
+import { type CityDefinition, getCity } from "../src/lib/cities.ts";
+import { dutyDateAt } from "../src/lib/duty.ts";
 import type { CityData, Pharmacy } from "../src/lib/types.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -22,6 +25,11 @@ const DATA_DIR = path.resolve(__dirname, "../src/data");
 
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+
+const ATTEMPTS = 10;
+const RETRY_DELAY_MS = 60_000;
+// A stalled request would hold the shared deploy queue.
+const REQUEST_TIMEOUT_MS = 30_000;
 
 const GOOGLE_MAPS_COORDS_RE =
   /maps\.google\.com\/maps\?q=([\d.-]+),([\d.-]+)/;
@@ -46,6 +54,7 @@ function parseCoordinates(
 async function fetchHtml(url: string): Promise<string> {
   const response = await fetch(url, {
     headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
@@ -122,6 +131,86 @@ function parsePharmacies(html: string, province: string): Pharmacy[] {
   return pharmacies;
 }
 
+async function fetchDutyCard(
+  url: string,
+): Promise<{ dutyDate: string; phones: string[] }> {
+  const response = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const match = response.url.match(/\/Nobet\/(\d{4})(\d{2})(\d{2})-/);
+  if (!response.ok || !match) {
+    throw new Error(
+      `No duty card at ${url}: HTTP ${response.status} ${response.url}`,
+    );
+  }
+  const { text } = await extractText(
+    new Uint8Array(await response.arrayBuffer()),
+    { mergePages: true },
+  );
+  const phones = text.match(/0\s*\(\d{3}\)\s*\d{3}-\d{2}-\d{2}/g) ?? [];
+  return {
+    dutyDate: match.slice(1).join("-"),
+    phones: phones.map((p) => p.replace(/\D/g, "")),
+  };
+}
+
+async function scrapeCity(city: CityDefinition): Promise<CityData> {
+  const { dutyDate, phones } = await fetchDutyCard(city.dutyCardUrl);
+  const expected = dutyDateAt(Date.now());
+  if (dutyDate !== expected) {
+    throw new Error(
+      `The chamber still lists duty for ${dutyDate}, expected ${expected}.`,
+    );
+  }
+
+  console.log(`Fetching ${city.sourceUrl} ...`);
+  const html = await fetchHtml(city.sourceUrl);
+
+  const pharmacies = parsePharmacies(html, city.name);
+  const withCoords = pharmacies.filter((p) => p.coordinates !== null).length;
+  console.log(
+    `Parsed ${pharmacies.length} pharmacies (${withCoords} with coordinates) across ${
+      new Set(pharmacies.map((p) => p.district)).size
+    } districts, on duty ${dutyDate}.`,
+  );
+
+  if (pharmacies.length === 0) {
+    throw new Error(
+      "No pharmacies were parsed -- the page structure may have changed.",
+    );
+  }
+
+  // The page itself is undated, so match it against the dated card. Rosters
+  // rotate daily; a majority tolerates a single late edit to either one.
+  const listed = new Set(pharmacies.map((p) => p.phone));
+  const matched = phones.filter((phone) => listed.has(phone)).length;
+  if (matched * 2 <= phones.length) {
+    throw new Error(
+      `The list matches ${matched} of ${phones.length} phones on the ${dutyDate} duty card.`,
+    );
+  }
+
+  return {
+    province: city.name,
+    updatedAt: new Date().toISOString(),
+    dutyDate,
+    pharmacies,
+  };
+}
+
+async function scrapeWithRetry(city: CityDefinition): Promise<CityData> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await scrapeCity(city);
+    } catch (err) {
+      if (attempt === ATTEMPTS) throw err;
+      console.warn(`Attempt ${attempt}/${ATTEMPTS} failed: ${err}`);
+      await sleep(RETRY_DELAY_MS);
+    }
+  }
+}
+
 async function main() {
   const slug = process.argv[2];
   if (!slug) {
@@ -140,28 +229,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(`Fetching ${city.sourceUrl} ...`);
-  const html = await fetchHtml(city.sourceUrl);
-
-  const pharmacies = parsePharmacies(html, city.name);
-  const withCoords = pharmacies.filter((p) => p.coordinates !== null).length;
-  console.log(
-    `Parsed ${pharmacies.length} pharmacies (${withCoords} with coordinates) across ${
-      new Set(pharmacies.map((p) => p.district)).size
-    } districts.`,
-  );
-
-  if (pharmacies.length === 0) {
-    throw new Error(
-      "No pharmacies were parsed -- the page structure may have changed.",
-    );
-  }
-
-  const cityData: CityData = {
-    province: city.name,
-    updatedAt: new Date().toISOString(),
-    pharmacies,
-  };
+  const cityData = await scrapeWithRetry(city);
 
   await mkdir(DATA_DIR, { recursive: true });
   const outPath = path.join(DATA_DIR, `${city.slug}.json`);

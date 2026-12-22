@@ -2,7 +2,10 @@ name: Update pharmacy data
 
 on:
   schedule:
-    - cron: "10 6 * * *"
+    # Duty changes at 08:00 in Turkey (05:00 UTC). GitHub starts scheduled runs
+    # hours late, so queue hourly from the night before: a delayed early run
+    # lands in the morning. Repeat runs are harmless.
+    - cron: "10 22,23,0-10 * * *"
   workflow_dispatch: {}
 
 permissions:

@@ -272,6 +272,19 @@ details.lang[open] .lang__chevron {
   font-variant-numeric: tabular-nums;
 }
 
+.site-header__stale {
+  margin: 0.35rem 0 0.1rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-size: 0.82rem;
+}
+.site-header__stale a {
+  color: inherit;
+  font-weight: 600;
+}
+
 /* ---- Toolbar ---- */
 .toolbar {
   position: sticky;

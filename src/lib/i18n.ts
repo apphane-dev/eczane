@@ -64,6 +64,9 @@ export interface Strings {
   languageLabel: string;
   /** Shown when no scraped data exists at build time. */
   noData: string;
+  /** Shown once the listed duty shift has ended. */
+  staleNotice: (date: string) => string;
+  staleLink: string;
 }
 
 export const translations: Record<Locale, Strings> = {
@@ -77,6 +80,9 @@ export const translations: Record<Locale, Strings> = {
     onDutyCount: (n) => `${n} nöbetçi eczane`,
     lastUpdated: "Son güncelleme",
     noData: "Nöbetçi eczane verisi şu anda bulunmuyor.",
+    staleNotice: (date) =>
+      `Kayıtlı liste (${date}) artık güncel değil: nöbet saat 08.00'de değişti.`,
+    staleLink: "Eczacı Odası'nın güncel listesi",
     viewList: "Liste",
     viewMap: "Harita",
     viewGroupLabel: "Görünüm seçimi",
@@ -118,6 +124,9 @@ export const translations: Record<Locale, Strings> = {
     onDutyCount: (n) => `${n} pharmacies on duty`,
     lastUpdated: "Last updated",
     noData: "No pharmacy duty data is available right now.",
+    staleNotice: (date) =>
+      `Saved list for ${date}, no longer current: duty changed at 08:00.`,
+    staleLink: "See the chamber's current list",
     viewList: "List",
     viewMap: "Map",
     viewGroupLabel: "View selection",
@@ -159,6 +168,9 @@ export const translations: Record<Locale, Strings> = {
     onDutyCount: (n) => `Дежурят ${n} аптек`,
     lastUpdated: "Обновлено",
     noData: "Данные о дежурных аптеках сейчас недоступны.",
+    staleNotice: (date) =>
+      `Сохранённый список за ${date} уже неактуален: дежурство сменилось в 08:00.`,
+    staleLink: "Актуальный список на сайте палаты",
     viewList: "Список",
     viewMap: "Карта",
     viewGroupLabel: "Выбор вида",
@@ -200,6 +212,9 @@ export const translations: Record<Locale, Strings> = {
     onDutyCount: (n) => `${n} Apotheken im Notdienst`,
     lastUpdated: "Aktualisiert",
     noData: "Derzeit sind keine Notdienstapotheken-Daten verfügbar.",
+    staleNotice: (date) =>
+      `Gespeicherte Liste vom ${date}, nicht mehr aktuell: Der Notdienst hat um 08:00 Uhr gewechselt.`,
+    staleLink: "Aktuelle Liste der Apothekerkammer",
     viewList: "Liste",
     viewMap: "Karte",
     viewGroupLabel: "Ansicht",
@@ -250,6 +265,15 @@ export function formatUpdatedAt(iso: string, locale: Locale): string {
     timeStyle: "short",
     timeZone: "Europe/Istanbul",
   }).format(new Date(iso));
+}
+
+/** Format a YYYY-MM-DD duty date as day and month for the locale. */
+export function formatDutyDate(dutyDate: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(intlLocale[locale], {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(dutyDate));
 }
 
 /** Intl tag for use in client-side number/date formatting. */
