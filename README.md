@@ -15,9 +15,10 @@ Russian and German.
   Maps, Yandex Maps or OpenStreetMap.
 - **Four languages.** Turkish, English, Russian, German. Pharmacy names and
   addresses stay as the chamber publishes them.
-- **Fresh every morning.** GitHub Actions scrapes the chamber's page at 06:10
-  UTC (09:10 in Turkey) and redeploys. Each page shows when its data was
-  fetched.
+- **Fresh every morning.** Duty changes at 08:00. GitHub Actions scrapes the
+  chamber's page hourly from 01:10 to 13:10 Turkey time and redeploys, though
+  GitHub can start runs hours late. Once a list's shift ends, the page marks it
+  as saved and links to the chamber.
 - **No backend.** Static HTML on Cloudflare Pages, with the data baked in at
   build time.
 - **Works offline.** Installable as a PWA. With no connection, the service
@@ -67,12 +68,18 @@ browser is needed. The scraper writes a `CityData` JSON file (shape in
 `src/lib/types.ts`), and [Astro](https://astro.build) renders it into static
 pages, one per language.
 
+The page carries no date, so the script checks it against the chamber's
+printable duty card, a PDF named by date. If the card is not for the current
+shift, the two disagree, or a request fails, it retries every minute, 10
+attempts in all, then exits with an error so nothing is deployed.
+
 ```
 scripts/scrape.ts   scraper, one province per run
 src/
   data/             scraped JSON, git-ignored
   lib/
     cities.ts       province registry: slug, name, source URL
+    duty.ts         08:00 shift boundaries
     types.ts        Pharmacy / CityData shape shared by scraper and UI
     i18n.ts         UI strings for tr, en, ru, de
     pharmacy.ts     phone formatting, call/WhatsApp/directions links
@@ -94,10 +101,10 @@ Cloudflare Pages project `eczane` with `wrangler`:
 | Workflow          | Trigger                         |
 | :---------------- | :------------------------------ |
 | `deploy.yml`      | push to `main`, manual          |
-| `update-data.yml` | daily at 06:10 UTC, manual      |
+| `update-data.yml` | hourly 22:10–10:10 UTC, manual  |
 
 Both share the `prod-deploy` concurrency group, so a push deploy queues behind
-a running daily deploy instead of racing it. They need the
+a running data deploy instead of racing it. They need the
 `CLOUDFLARE_API_TOKEN` secret and the `CLOUDFLARE_ACCOUNT_ID` repository
 variable.
 
@@ -113,7 +120,8 @@ The scraper handles any province in `src/lib/cities.ts`. The site renders only
 Antalya.
 
 1. Add an entry to `src/lib/cities.ts` with a `slug`, a display `name`, and the
-   province's on-duty pharmacy page URL.
+   province's on-duty pharmacy page URL, and a `dutyCardUrl` that redirects to
+   a PDF card named by duty date.
 2. Run `npm run scrape -- <slug>`. It exits with an error if it parses zero
    pharmacies. Then adapt the selectors in `scripts/scrape.ts` (`.ilce`,
    `.ilcebas`, `.nobetciDiv`) to the new page's markup and rerun.
