@@ -46,7 +46,9 @@ npm run scrape -- antalya   # writes src/data/antalya.json
 npm run dev                 # http://localhost:4321/antalya
 ```
 
-Skip the scrape and the site still builds, showing a "no data" message.
+Skip the scrape and the site still builds, showing a "no data" message. Outside
+CI, `npm run dev` and `npm run build` first delete scraped data that is not for
+the current shift, so scrape again after 08:00 Turkey time.
 
 With [mise](https://mise.jdx.dev), `mise run dev` first runs `npm ci` if
 `node_modules` is missing or older than `package-lock.json`.
@@ -74,7 +76,9 @@ shift, the two disagree, or a request fails, it retries every minute, 10
 attempts in all, then exits with an error so nothing is deployed.
 
 ```
-scripts/scrape.ts   scraper, one province per run
+scripts/
+  scrape.ts         scraper, one province per run
+  drop-outdated.ts  deletes local data from other shifts
 src/
   data/             scraped JSON, git-ignored
   lib/
