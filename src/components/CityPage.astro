@@ -79,15 +79,25 @@ const runtimeStrings = {
       rel="stylesheet"
     />
 
+    {
+      // The two brand faces have no Cyrillic.
+      locale === "ru" && (
+        <link
+          href="https://fonts.googleapis.com/css2?family=Onest:wght@400..800&display=swap"
+          rel="stylesheet"
+        />
+      )
+    }
+
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta
       name="theme-color"
-      content="#f7f3ec"
+      content="#fffdfa"
       media="(prefers-color-scheme: light)"
     />
     <meta
       name="theme-color"
-      content="#0c1420"
+      content="#0e1826"
       media="(prefers-color-scheme: dark)"
     />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -184,7 +194,7 @@ const runtimeStrings = {
           </details>
         </div>
         <p class="site-header__meta">
-          {t.onDutyCount(total)} · {t.lastUpdated}: {updated ?? "—"}
+          <strong>{t.onDutyCount(total)}</strong> · {t.lastUpdated}: {updated ?? "—"}
         </p>
         {
           data && (

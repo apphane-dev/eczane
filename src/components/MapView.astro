@@ -192,13 +192,27 @@ const points = ordered.map((p) => ({
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
+  // The horizontal carousel (mobile) selects on swipe; the vertical sidebar
+  // (desktop, ≥820px) selects only on explicit click/focus.
+  const desktopMq = window.matchMedia("(min-width: 820px)");
+  const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
+  const mapStyle = () =>
+    `https://tiles.openfreemap.org/styles/${darkMq.matches ? "fiord" : "liberty"}`;
+
   const map = new maplibregl.Map({
     container: el,
-    style: "https://tiles.openfreemap.org/styles/liberty",
+    style: mapStyle(),
     center: [30.7, 36.88],
     zoom: 10,
-    attributionControl: { compact: true },
+    attributionControl: false,
   });
+  darkMq.addEventListener("change", () => map.setStyle(mapStyle()));
+
+  // The carousel covers the bottom edge on mobile.
+  map.addControl(
+    new maplibregl.AttributionControl({ compact: true }),
+    "top-left",
+  );
 
   map.addControl(
     new maplibregl.NavigationControl({ showCompass: false }),
@@ -238,9 +252,15 @@ const points = ordered.map((p) => ({
   let pendingNearest: { lat: number; lng: number } | null = null;
 
   let activeIdx = -1;
-  // The horizontal carousel (mobile) selects on swipe; the vertical sidebar
-  // (desktop, ≥820px) selects only on explicit click/focus.
-  const desktopMq = window.matchMedia("(min-width: 820px)");
+
+  function flyToActive(duration: number) {
+    const { lng, lat } = entries[activeIdx];
+    map.flyTo({
+      center: [lng, lat],
+      zoom: Math.max(map.getZoom(), 14),
+      duration,
+    });
+  }
 
   function setActive(
     idx: number,
@@ -268,11 +288,7 @@ const points = ordered.map((p) => ({
       });
     }
     if (opts.fly) {
-      map.flyTo({
-        center: [cur.lng, cur.lat],
-        zoom: Math.max(map.getZoom(), 14),
-        duration: 600,
-      });
+      flyToActive(600);
     }
     if (changed && statusEl) {
       statusEl.textContent = selectedTpl.replace("%NAME%", cur.name);
@@ -308,7 +324,14 @@ const points = ordered.map((p) => ({
     mapNearestActive = true;
     if (ranked[0]) {
       const idx = entries.indexOf(ranked[0].entry);
-      setActive(idx, { scroll: true, fly: true });
+      setActive(idx, { fly: true });
+      // Instant: the carousel stays snapped to its old card after a reorder,
+      // and a slow scroll would let scrollend select that one.
+      ranked[0].entry.card.scrollIntoView({
+        behavior: "instant",
+        inline: "center",
+        block: "nearest",
+      });
     }
   }
 
@@ -340,20 +363,50 @@ const points = ordered.map((p) => ({
     }
   });
 
-  map.on("load", () => {
-    const bounds = new maplibregl.LngLatBounds();
-    const markerColor =
-      getComputedStyle(document.documentElement)
-        .getPropertyValue("--marker")
-        .trim() || "#215f4e";
+  // White cross on a red pin, the same mark as the header sign.
+  const pinSvg =
+    '<svg viewBox="0 0 28 36" aria-hidden="true">' +
+    '<path d="M14 1C6.8 1 1 6.7 1 13.8 1 23 14 35 14 35s13-12 13-21.2C27 6.7 21.2 1 14 1Z" stroke="#fff" stroke-width="1.5"/>' +
+    '<path d="M14 8v12M8 14h12" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/>' +
+    "</svg>";
 
+  const bounds = new maplibregl.LngLatBounds();
+  let fitted = false;
+
+  // The map starts in a hidden view with no size, so the overview waits until
+  // the map is on screen.
+  function layoutMap() {
+    if (!el!.offsetWidth) return;
+    map.resize();
+    // Center on the part of the map the carousel leaves free. Setting the
+    // padding stops a running flight, so do it only when it changes.
+    const overlaid = getComputedStyle(cardsEl!).position === "absolute";
+    const bottom = overlaid ? cardsEl!.offsetHeight : 0;
+    if (map.getPadding().bottom !== bottom) {
+      map.setPadding({ top: 0, right: 0, bottom, left: 0 });
+      if (activeIdx >= 0) flyToActive(600);
+    }
+    if (fitted || bounds.isEmpty()) return;
+    fitted = true;
+    if (activeIdx < 0) {
+      map.fitBounds(bounds, {
+        padding: { top: 60, right: 40, bottom: 30, left: 40 },
+        maxZoom: 14,
+        duration: 0,
+      });
+    }
+  }
+
+  map.on("load", () => {
     points.forEach((p, i) => {
-      const marker = new maplibregl.Marker({ color: markerColor })
+      const pin = document.createElement("div");
+      pin.className = "map-marker";
+      pin.innerHTML = pinSvg;
+      const marker = new maplibregl.Marker({ element: pin, anchor: "bottom" })
         .setLngLat([p.lng, p.lat])
         .addTo(map);
       const card = cards[i];
       const mEl = marker.getElement();
-      mEl.style.cursor = "pointer";
       mEl.setAttribute("aria-label", p.name);
       mEl.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -363,9 +416,7 @@ const points = ordered.map((p) => ({
       bounds.extend([p.lng, p.lat]);
     });
 
-    if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: 60, maxZoom: 14, duration: 0 });
-    }
+    layoutMap();
 
     // Apply nearest ordering requested before the markers were ready.
     if (pendingNearest) {
@@ -458,5 +509,7 @@ const points = ordered.map((p) => ({
   });
 
   // Recompute size when the map view becomes visible.
-  window.addEventListener("resize", () => map.resize());
+  window.addEventListener("resize", layoutMap);
+  // Distances can add a line to the cards.
+  new ResizeObserver(layoutMap).observe(cardsEl);
 </script>
