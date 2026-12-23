@@ -261,7 +261,7 @@ export function rootPath(locale: Locale): string {
 /** Format an ISO timestamp for display in Europe/Istanbul for the locale. */
 export function formatUpdatedAt(iso: string, locale: Locale): string {
   return new Intl.DateTimeFormat(intlLocale[locale], {
-    dateStyle: "long",
+    dateStyle: "medium",
     timeStyle: "short",
     timeZone: "Europe/Istanbul",
   }).format(new Date(iso));
