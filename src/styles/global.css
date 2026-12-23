@@ -377,14 +377,16 @@ details.lang[open] .lang__chevron {
   border-color: var(--accent-fill-hover);
 }
 
-/* Sorted: the button only leads back, so the closest card takes the red. */
-.btn-locate[aria-pressed="true"] {
+/* Once a pharmacy is sorted first or selected, its card takes the red. */
+.btn-locate[aria-pressed="true"],
+body.map-view:has(.mapcard--active) .btn-locate {
   background: var(--surface-2);
   border-color: var(--line);
   color: var(--ink);
 }
 
-.btn-locate[aria-pressed="true"]:hover {
+.btn-locate[aria-pressed="true"]:hover,
+body.map-view:has(.mapcard--active) .btn-locate:hover {
   border-color: var(--muted);
 }
 

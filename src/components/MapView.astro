@@ -211,7 +211,7 @@ const points = ordered.map((p) => ({
   // The carousel covers the bottom edge on mobile.
   map.addControl(
     new maplibregl.AttributionControl({ compact: true }),
-    desktopMq.matches ? "bottom-right" : "top-left",
+    "top-left",
   );
 
   map.addControl(
@@ -379,8 +379,11 @@ const points = ordered.map((p) => ({
     if (!el!.offsetWidth) return;
     map.resize();
     // Center on the part of the map the carousel leaves free. Setting the
-    // padding stops a running flight, so do it only when it changes.
-    const bottom = desktopMq.matches ? 0 : cardsEl!.offsetHeight;
+    // padding stops a running flight, so do it only when it changes. In
+    // landscape the cards can fill the map: keep 150px, or fitBounds gives up.
+    const bottom = desktopMq.matches
+      ? 0
+      : Math.max(0, Math.min(cardsEl!.offsetHeight, el!.offsetHeight - 150));
     if (map.getPadding().bottom !== bottom) {
       map.setPadding({ top: 0, right: 0, bottom, left: 0 });
       if (activeIdx >= 0) flyToActive(600);
