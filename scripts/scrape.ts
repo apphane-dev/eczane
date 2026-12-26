@@ -19,6 +19,7 @@ import { extractText } from "unpdf";
 import { type CityDefinition, getCity } from "../src/lib/cities.ts";
 import { dutyDateAt } from "../src/lib/duty.ts";
 import type { CityData, Pharmacy } from "../src/lib/types.ts";
+import { dutyCardPhones } from "./duty-card.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, "../src/data");
@@ -144,15 +145,12 @@ async function fetchDutyCard(
       `No duty card at ${url}: HTTP ${response.status} ${response.url}`,
     );
   }
-  const { text } = await extractText(
+  const dutyDate = match.slice(1).join("-");
+  const { text: pages } = await extractText(
     new Uint8Array(await response.arrayBuffer()),
-    { mergePages: true },
+    { mergePages: false },
   );
-  const phones = text.match(/0\s*\(\d{3}\)\s*\d{3}-\d{2}-\d{2}/g) ?? [];
-  return {
-    dutyDate: match.slice(1).join("-"),
-    phones: phones.map((p) => p.replace(/\D/g, "")),
-  };
+  return { dutyDate, phones: dutyCardPhones(pages, dutyDate) };
 }
 
 async function scrapeCity(city: CityDefinition): Promise<CityData> {
