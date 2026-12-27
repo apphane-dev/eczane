@@ -15,10 +15,9 @@ Russian and German.
   Maps, Yandex Maps or OpenStreetMap.
 - **Four languages.** Turkish, English, Russian, German. Pharmacy names and
   addresses stay as the chamber publishes them.
-- **Fresh every morning.** Duty changes at 08:00. GitHub Actions scrapes the
-  chamber's page hourly from 01:10 to 13:10 Turkey time and redeploys, though
-  GitHub can start runs hours late. Once a list's shift ends, the page marks it
-  as saved and links to the chamber.
+- **Daily updates.** Duty changes at 08:00 Turkey time. The first update is
+  scheduled for 08:01. Runs can start hours late. When the shift ends, the
+  page marks the list as saved and links to the chamber.
 - **No backend.** Static HTML on Cloudflare Pages, with the data baked in at
   build time.
 - **Works offline.** Installable as a PWA. With no connection, the service
@@ -102,10 +101,10 @@ the same page with headless Chrome.
 Two GitHub Actions workflows scrape, build, and deploy `dist/` to the
 Cloudflare Pages project `eczane` with `wrangler`:
 
-| Workflow          | Trigger                         |
-| :---------------- | :------------------------------ |
-| `deploy.yml`      | push to `main`, manual          |
-| `update-data.yml` | hourly 22:10–10:10 UTC, manual  |
+| Workflow          | Trigger (Turkey time)                                       |
+| :---------------- | :---------------------------------------------------------- |
+| `deploy.yml`      | push to `main`, manual                                      |
+| `update-data.yml` | every 10 minutes 08:01–08:51, hourly 09:10–13:10, manual    |
 
 Both share the `prod-deploy` concurrency group, so a push deploy queues behind
 a running data deploy instead of racing it. They need the
