@@ -21,7 +21,6 @@ const SHELL_ASSETS = [
   "/en/antalya/",
   "/ru/antalya/",
   "/de/antalya/",
-  "/antalya.json",
   /* build assets */
   "/manifest.webmanifest",
   "/favicon.ico",
@@ -84,7 +83,9 @@ async function networkFirst(request) {
 
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(RUNTIME_CACHE);
-  const cached = await cache.match(request) ?? await caches.match(request);
+  // Module requests can send a different Origin header from install-time
+  // requests. The hash identifies the exact same-origin file.
+  const cached = await caches.match(request, { ignoreVary: true });
   const network = fetch(request)
     .then((response) => {
       if (response && response.ok) cache.put(request, response.clone());
@@ -106,8 +107,8 @@ self.addEventListener("fetch", (event) => {
   // Cross-origin (e.g. CDNs): don't interfere.
   if (url.origin !== self.location.origin) return;
 
-  // The relay carries unverified documents. Never replay it offline.
-  if (url.pathname === "/api/antalya") return;
+  // Only a live publication can trigger a reload.
+  if (url.pathname === "/duty.json") return;
 
   // HTML navigations and JSON data: network-first for fresh duty data.
   if (

@@ -1,9 +1,13 @@
 ---
+import type { CityData } from "../lib/types";
 import { getCity } from "../lib/cities";
+import { dutyEnd } from "../lib/duty";
+import { groupByDistrict } from "../lib/pharmacy";
 import {
   locales,
   type Locale,
   translations,
+  formatUpdatedAt,
   getIntlLocale,
   cityPath,
 } from "../lib/i18n";
@@ -18,8 +22,33 @@ interface Props {
 const { locale } = Astro.props;
 const t = translations[locale];
 
+// Scraped data is generated at deploy time and git-ignored, so resolve
+// whatever city JSON exists at build time instead of statically importing a
+// file a fresh clone won't have. Absent data builds as an empty state.
+const dataModules = import.meta.glob<{ default: CityData }>(
+  "../data/*.json",
+  { eager: true },
+);
+const data: CityData | undefined = dataModules["../data/antalya.json"]?.default;
+const pharmacies = data?.pharmacies ?? [];
+const groups = groupByDistrict(pharmacies);
+const updated = data ? formatUpdatedAt(data.updatedAt, locale) : null;
+const total = pharmacies.length;
 const site = Astro.site?.origin ?? "";
 
+// Strings needed by the client-side script (geolocation UI).
+const runtimeStrings = {
+  intlLocale: getIntlLocale(locale),
+  distanceSuffix: t.distanceSuffix,
+  locate: t.locate,
+  locating: t.locating,
+  locateSorted: t.locateSorted,
+  locateFailed: t.locateFailed,
+  locateUnsupported: t.locateUnsupported,
+  showGrouped: t.showGrouped,
+  nearestAnnounce: t.nearestAnnounce(total),
+  groupedAnnounce: t.groupedAnnounce,
+};
 ---
 
 <html lang={t.htmlLang}>
@@ -163,14 +192,21 @@ const site = Astro.site?.origin ?? "";
             </ul>
           </details>
         </div>
-        <p class="site-header__meta" hidden></p>
-        <p id="stale-notice" class="site-header__stale" role="status">
+        <p class="site-header__meta" hidden>
+          <strong>{t.onDutyCount(total)}</strong> · {t.lastUpdated}: {updated ?? "—"}
+        </p>
+        <p
+          id="stale-notice"
+          class="site-header__stale"
+          role="status"
+          data-duty-end={data && total ? dutyEnd(data.dutyDate) : 0}
+          data-updated-at={data?.updatedAt}
+        >
           {t.noData} <a href={getCity("antalya")!.sourceUrl}>{t.staleLink}</a>
         </p>
       </div>
     </header>
 
-    <PharmacyCard t={t} />
     <div class="toolbar" hidden>
       <div class="toolbar__inner">
         <div class="toggle" role="group" aria-label={t.viewGroupLabel}>
@@ -201,7 +237,23 @@ const site = Astro.site?.origin ?? "";
     <main hidden>
       <p id="status" class="sr-only" role="status" aria-live="polite"></p>
       <section id="view-list" class="view" aria-label={t.listAriaLabel}>
-        <div id="grouped"></div>
+        <div id="grouped">
+          {
+            groups.map((group) => (
+              <div class="district">
+                <div class="district__head">
+                  <h2 class="district__name">{group.district}</h2>
+                  <span class="district__count">{group.pharmacies.length}</span>
+                </div>
+                <div class="cards">
+                  {group.pharmacies.map((pharmacy) => (
+                    <PharmacyCard pharmacy={pharmacy} t={t} />
+                  ))}
+                </div>
+              </div>
+            ))
+          }
+        </div>
         <div id="nearest" hidden>
           <div class="district__head">
             <h2 class="district__name">{t.nearestHeading}</h2>
@@ -213,6 +265,7 @@ const site = Astro.site?.origin ?? "";
 
       <section id="view-map" class="view" hidden aria-label={t.mapAriaLabel}>
         <MapView
+          pharmacies={pharmacies}
           t={t}
           intlLocale={getIntlLocale(locale)}
         />
@@ -271,6 +324,74 @@ const site = Astro.site?.origin ?? "";
         </div>
       </div>
     </dialog>
+
+    <script
+      id="i18n-strings"
+      type="application/json"
+      set:html={JSON.stringify(runtimeStrings)}
+    />
+
+    <script is:inline>
+      // Keep expiry independent of network access and cached JS bundles.
+      (() => {
+        const notice = document.getElementById("stale-notice");
+        const end = Number(notice.dataset.dutyEnd);
+        const current = (until) => {
+          const remaining = until - Date.now();
+          return remaining > 0 && remaining <= 86_400_000;
+        };
+        const controls = document.querySelectorAll(".site-header__meta, .toolbar, main");
+        const dialog = document.getElementById("directions-dialog");
+        let timer;
+        let pending = false;
+
+        async function check(event) {
+          const valid = current(end);
+          notice.hidden = valid;
+          for (const el of controls) el.hidden = !valid;
+          if (!valid) {
+            document.body.classList.remove("map-view");
+            if (dialog.open) dialog.close();
+            for (const link of dialog.querySelectorAll("a")) link.removeAttribute("href");
+          }
+          clearTimeout(timer);
+          timer = setTimeout(check, valid ? Math.min(end - Date.now(), 60_000) : 60_000);
+          if (pending || (valid && event?.type !== "online") || !navigator.onLine) return;
+          pending = true;
+          try {
+            const response = await fetch("/duty.json", {
+              cache: "no-store", signal: AbortSignal.timeout(10_000),
+            });
+            if (!response.ok) return;
+            const stamp = await response.json();
+            if (!current(stamp.end)) return;
+            if (current(end) && stamp.updatedAt <= notice.dataset.updatedAt) return;
+            // A partial rollout can serve a fresh stamp alongside stale HTML.
+            const key = "eczane.reload." + location.pathname;
+            if (Date.now() - Number(sessionStorage.getItem(key)) < 30_000) return;
+            sessionStorage.setItem(key, Date.now());
+            location.reload();
+          } catch {
+            // The retry timer also covers a failed connection after wake.
+          } finally {
+            pending = false;
+          }
+        }
+
+        function guard(event) {
+          if (current(end) || !event.target.closest("main, .toolbar, dialog")) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          check();
+        }
+        for (const type of ["click", "auxclick", "contextmenu", "keydown"]) {
+          document.addEventListener(type, guard, true);
+        }
+        for (const type of ["online", "focus", "pageshow"]) window.addEventListener(type, check);
+        document.addEventListener("visibilitychange", check);
+        check();
+      })();
+    </script>
 
     <script is:inline>
       if ("serviceWorker" in navigator) {
@@ -335,10 +456,22 @@ const site = Astro.site?.origin ?? "";
     </script>
 
     <script>
-      import { watchDuty } from "../lib/roster";
-      import { translations, type Locale } from "../lib/i18n";
-      const locale = document.documentElement.lang as Locale;
-      const S = translations[locale];
+      interface RuntimeStrings {
+        intlLocale: string;
+        distanceSuffix: string;
+        locate: string;
+        locating: string;
+        locateSorted: string;
+        locateFailed: string;
+        locateUnsupported: string;
+        showGrouped: string;
+        nearestAnnounce: string;
+        groupedAnnounce: string;
+      }
+
+      const S: RuntimeStrings = JSON.parse(
+        document.getElementById("i18n-strings")?.textContent || "{}",
+      );
 
       // --- View toggle ---
       const listBtn = document.getElementById("view-list-btn")!;
@@ -488,7 +621,7 @@ const site = Astro.site?.origin ?? "";
         '<path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
         "</svg> ";
 
-      const kmFmt = new Intl.NumberFormat(locale, {
+      const kmFmt = new Intl.NumberFormat(S.intlLocale, {
         style: "unit",
         unit: "kilometer",
         maximumFractionDigits: 1,
@@ -496,12 +629,9 @@ const site = Astro.site?.origin ?? "";
 
       // Remember each card's home district container and DOM order so the
       // grouped view can be restored exactly when nearest mode is cleared.
-      let cardHome: { card: HTMLElement; parent: HTMLElement }[] = [];
-      function readCards() {
-        cardHome = Array.from(
-          groupedEl.querySelectorAll<HTMLElement>(".card"),
-        ).map((card) => ({ card, parent: card.parentElement! }));
-      }
+      const cardHome = Array.from(
+        groupedEl.querySelectorAll<HTMLElement>(".card"),
+      ).map((card) => ({ card, parent: card.parentElement! }));
 
       let nearestActive = false;
 
@@ -540,7 +670,7 @@ const site = Astro.site?.origin ?? "";
         locateBtn.disabled = false;
         locateBtn.innerHTML = locateIcon + S.showGrouped;
         locateBtn.setAttribute("aria-pressed", "true");
-        statusEl.textContent = S.nearestAnnounce(sorted.length);
+        statusEl.textContent = S.nearestAnnounce;
         if (broadcast) {
           window.dispatchEvent(
             new CustomEvent("nearest:sync", {
@@ -605,29 +735,16 @@ const site = Astro.site?.origin ?? "";
         }
         locateBtn.disabled = true;
         locateBtn.innerHTML = locateIcon + S.locating;
-        const requestedCards = cardHome;
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            if (requestedCards !== cardHome) return;
             enterNearest(pos.coords.latitude, pos.coords.longitude);
           },
           () => {
-            if (requestedCards !== cardHome) return;
             locateBtn.disabled = false;
             locateBtn.innerHTML = locateIcon + S.locateFailed;
           },
           { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
         );
-      });
-
-      watchDuty(locale, readCards, () => {
-        closeDirections();
-        for (const link of Object.values(providerLinks)) link?.removeAttribute("href");
-        setView("list");
-        exitNearest(false);
-        locateBtn.disabled = false;
-        cardHome = [];
-        statusEl.textContent = "";
       });
     </script>
   </body>

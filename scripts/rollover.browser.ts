@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test, before, after } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { translations, locales, cityPath } from "../src/lib/i18n.ts";
 import { getCity } from "../src/lib/cities.ts";
-import { dutyDateAt } from "../src/lib/duty.ts";
 
 const baseURL = "http://127.0.0.1:8791";
+const { end, updatedAt } = JSON.parse(await readFile("dist/duty.json", "utf8"));
+const html = await readFile("dist/en/antalya/index.html", "utf8");
+const day = 86_400_000;
 let browser: Browser;
 before(async () => {
+  assert.ok(end && html.includes('class="card__name"'), "Build with a scraped roster first");
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 });
 after(() => browser.close());
@@ -22,50 +26,46 @@ async function openPage(offlineSupport = false) {
   return page;
 }
 
-function snapshot(date: string) {
-  return {
-    updatedAt: date + "T05:01:00Z", dutyDate: date, province: "Antalya",
-    pharmacies: [{ name: "Test " + date, district: "Kepez", address: "Test",
-      phone: "02421112233", coordinates: { lat: 36.88, lng: 30.7 } }],
-  };
-}
-
 async function unavailable(page: Page) {
   await page.locator("#stale-notice a").waitFor();
   assert.equal(await page.locator("#stale-notice a").getAttribute("href"), getCity("antalya")!.sourceUrl);
-  assert.equal(await page.locator(".card, .mapcard, dialog[open], [data-provider][href], a[href^='tel:']").count(), 0);
-  assert.equal(await page.locator(".site-header__meta, .toolbar, main").filter({visible:true}).count(), 0);
+  const controls = ".card, .mapcard, dialog[open], a[href^='tel:'], .site-header__meta, .toolbar, main";
+  assert.equal(await page.locator(controls).filter({ visible: true }).count(), 0);
+  assert.equal(await page.locator("[data-provider][href]").count(), 0);
 }
 
-test("08:00 clears map, nearest, actions and modal. A later deploy restores the list", async () => {
+test("08:00 closes the modal and hides nearest and map until a fresh publication", async () => {
   const page = await openPage();
-  let deployed = snapshot("2026-12-31");
-  let failures = 0;
-  await page.route("**/antalya.json", route => route.fulfill({ json: deployed }));
-  await page.route("**/api/antalya", route => {
-    failures++;
-    return route.fulfill({ status: 503 });
+  let published = false;
+  let views = 0;
+  await page.route("**/en/antalya/", route => {
+    views++;
+    return route.fulfill({ contentType: "text/html", body: published ? html :
+      html.replace(`data-duty-end="${end}"`, `data-duty-end="${end - day}"`) });
   });
-  await page.clock.install({ time: new Date("2027-01-01T04:59:30Z") });
+  await page.route("**/duty.json", route => published
+    ? route.fulfill({ json: { end, updatedAt } }) : route.fulfill({ status: 503 }));
+  await page.clock.install({ time: new Date(end - day - 30_000) });
   await page.goto("/en/antalya/");
   await page.locator("#locate-btn").click();
-  await page.locator("#nearest .card").waitFor();
+  await page.locator("#nearest .card").first().waitFor();
   await page.locator("#view-map-btn").click();
-  await page.locator(".mapcard [data-directions]").click();
+  await page.locator(".mapcard [data-directions]").first().click();
   await page.locator("dialog[open]").waitFor();
-  const failed = page.waitForResponse("**/api/antalya");
+  const failed = page.waitForResponse("**/duty.json");
   await page.clock.fastForward(30_000);
   await failed;
   await unavailable(page);
   assert.equal(await page.locator("body.map-view").count(), 0);
-  assert.ok(failures > 0);
-  deployed = snapshot("2027-01-01");
+  assert.equal(views, 1);
+  published = true;
   await page.clock.fastForward(61_000);
-  await page.getByText("Test 2027-01-01", {exact:true}).first().waitFor();
-  await page.locator(".card [data-directions]").click();
+  await page.locator(".card").first().waitFor();
+  assert.equal(views, 2);
+  await page.locator(".card [data-directions]").first().click();
   await page.locator("dialog[open]").waitFor();
   // Change wall time without running the overdue timer.
-  await page.clock.setFixedTime(new Date("2027-01-02T05:00:00Z"));
+  await page.clock.setFixedTime(new Date(end));
   const prevented = await page.locator("[data-provider=google]").evaluate(el =>
     !el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
   assert.equal(prevented, true);
@@ -73,76 +73,62 @@ test("08:00 clears map, nearest, actions and modal. A later deploy restores the 
   await page.close();
 });
 
-test("future or missing data leaves the official link in each language", async () => {
+test("future or expired pages show only the official link in each language", async () => {
   for (const locale of locales) {
     const page = await openPage();
-    await page.route("**/antalya.json", route => route.fulfill({
-      json: locale === "tr" ? null : snapshot("2099-12-31"),
-    }));
-    await page.route("**/api/antalya", route => route.fulfill({ status: 503 }));
-    const failed = page.waitForResponse("**/api/antalya");
+    await page.clock.setFixedTime(new Date(locale === "tr" ? end - day - 1 : end));
+    const checked = page.waitForResponse("**/duty.json");
     await page.goto(cityPath(locale) + "/");
-    await failed;
+    await checked;
     await unavailable(page);
     assert.equal(await page.locator("#stale-notice a").innerText(), translations[locale].staleLink);
     await page.close();
   }
 });
 
-test("first install caches the list UI and snapshot across languages", async () => {
+test("first install caches static cards and actions until the shift ends", async () => {
   const page = await openPage(true);
+  await page.clock.setFixedTime(new Date(end - 1000));
   const requests: string[] = [];
   page.on("request", r => requests.push(r.url()));
   await page.goto("/en/antalya/");
   await page.locator(".card").first().waitFor();
-  assert.ok(!requests.some(url => /api\/antalya|pdfjs|verify\./.test(url)));
+  assert.ok(!requests.some(url => /\/api\/|pdfjs|verify\.|duty\.json/.test(url)));
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  await page.evaluate(() => localStorage.clear());
   await page.context().setOffline(true);
   await page.goto("/de/antalya/");
-  await page.locator(".card").first().waitFor();
   await page.locator(".card [data-directions]").first().click();
   await page.locator("dialog[open]").waitFor();
-  await page.close();
-});
-
-test("live relay verifies the current PDFs and saves the result offline", async () => {
-  const page = await openPage(true);
-  await page.context().route("**/antalya.json", route => route.fulfill({ json: snapshot("2000-01-01") }));
-  const relay = page.waitForResponse("**/api/antalya", { timeout: 40_000 });
-  await page.goto("/en/antalya/");
-  assert.ok((await relay).ok());
-  await page.locator(".card").first().waitFor();
-  const names = await page.locator(".card__name").allTextContents();
-  assert.ok(names.length > 5);
-  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  await page.context().setOffline(true);
-  await page.reload();
-  await page.locator(".card").first().waitFor();
-  assert.deepEqual(await page.locator(".card__name").allTextContents(), names);
-  await page.clock.setFixedTime(new Date(dutyDateAt(Date.now()) + "T05:00:00Z").getTime() + 86400000);
+  await page.clock.setFixedTime(new Date(end));
   await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await unavailable(page);
+  await page.reload();
   await unavailable(page);
   await page.close();
 });
 
-test("reconnecting replaces a saved list only with a newer same-shift snapshot", async () => {
+test("reconnect loads a corrected static page once", async () => {
   const page = await openPage();
-  const saved = snapshot("2026-12-28");
-  await page.clock.setFixedTime(new Date("2026-12-28T07:00:00Z"));
-  await page.addInitScript(data => {
-    localStorage.setItem("eczane.antalya.verified", JSON.stringify(data));
-  }, saved);
-  let snapshotAvailable = false;
-  await page.route("**/antalya.json", route => snapshotAvailable
-    ? route.fulfill({ json: saved }) : route.abort());
+  await page.clock.setFixedTime(new Date(end - 1000));
+  let views = 0;
+  await page.route("**/en/antalya/", route => route.fulfill({
+    contentType: "text/html", body: ++views === 1
+      ? html.replace(`data-updated-at="${updatedAt}"`, 'data-updated-at="2000-01-01T00:00:00Z"')
+      : html,
+  }));
   await page.goto("/en/antalya/");
-  await page.getByText("Test 2026-12-28", { exact: true }).first().waitFor();
-  snapshotAvailable = true;
-  saved.updatedAt = "2026-12-28T06:00:00Z";
-  saved.pharmacies[0].name = "Corrected";
+  const loaded = page.waitForEvent("load");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.locator(".card__name", { hasText: "Corrected" }).waitFor();
-  assert.equal(await page.locator(".card").count(), 1);
+  await loaded;
+  await page.locator(".card").first().waitFor();
+  assert.equal(views, 2);
+  await page.close();
+});
+
+test("without scripts the chamber link is visible and all actions stay hidden", async () => {
+  const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+  await page.route("https://**/*", route => route.abort());
+  await page.goto("/en/antalya/");
+  await unavailable(page);
   await page.close();
 });
