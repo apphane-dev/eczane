@@ -25,3 +25,4 @@ pnpm-debug.log*
 
 # scraped data is generated at deploy time; never commit stale baselines
 src/data/*.json
+.wrangler/

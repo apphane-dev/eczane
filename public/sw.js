@@ -9,7 +9,7 @@
  *    they go straight to the network.
  */
 
-const VERSION = "v5";
+const VERSION = "dev";
 const SHELL_CACHE = `eczane-shell-${VERSION}`;
 const RUNTIME_CACHE = `eczane-runtime-${VERSION}`;
 
@@ -21,6 +21,8 @@ const SHELL_ASSETS = [
   "/en/antalya/",
   "/ru/antalya/",
   "/de/antalya/",
+  "/antalya.json",
+  /* build assets */
   "/manifest.webmanifest",
   "/favicon.ico",
   "/favicon.svg",
@@ -66,7 +68,8 @@ async function networkFirst(request) {
   const cache = await caches.open(RUNTIME_CACHE);
   try {
     const response = await fetch(request);
-    if (response && response.ok) cache.put(request, response.clone());
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await cache.put(request, response.clone()).catch(console.warn);
     return response;
   } catch (err) {
     // Links use the bare path, but pages are cached under the slashed one.
@@ -81,7 +84,7 @@ async function networkFirst(request) {
 
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(RUNTIME_CACHE);
-  const cached = await cache.match(request);
+  const cached = await cache.match(request) ?? await caches.match(request);
   const network = fetch(request)
     .then((response) => {
       if (response && response.ok) cache.put(request, response.clone());
@@ -102,6 +105,9 @@ self.addEventListener("fetch", (event) => {
 
   // Cross-origin (e.g. CDNs): don't interfere.
   if (url.origin !== self.location.origin) return;
+
+  // The relay carries unverified documents. Never replay it offline.
+  if (url.pathname === "/api/antalya") return;
 
   // HTML navigations and JSON data: network-first for fresh duty data.
   if (
