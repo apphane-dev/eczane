@@ -7,7 +7,6 @@ import {
   locales,
   type Locale,
   translations,
-  formatDutyDate,
   formatUpdatedAt,
   getIntlLocale,
   cityPath,
@@ -193,27 +192,22 @@ const runtimeStrings = {
             </ul>
           </details>
         </div>
-        <p class="site-header__meta">
+        <p class="site-header__meta" hidden>
           <strong>{t.onDutyCount(total)}</strong> · {t.lastUpdated}: {updated ?? "—"}
         </p>
-        {
-          data && (
-            <p
-              id="stale-notice"
-              class="site-header__stale"
-              role="status"
-              data-duty-end={dutyEnd(data.dutyDate)}
-              hidden
-            >
-              {t.staleNotice(formatDutyDate(data.dutyDate, locale))}{" "}
-              <a href={getCity("antalya")!.sourceUrl}>{t.staleLink}</a>
-            </p>
-          )
-        }
+        <p
+          id="stale-notice"
+          class="site-header__stale"
+          role="status"
+          data-duty-end={data && total ? dutyEnd(data.dutyDate) : 0}
+          data-updated-at={data?.updatedAt}
+        >
+          {t.noData} <a href={getCity("antalya")!.sourceUrl}>{t.staleLink}</a>
+        </p>
       </div>
     </header>
 
-    <div class="toolbar">
+    <div class="toolbar" hidden>
       <div class="toolbar__inner">
         <div class="toggle" role="group" aria-label={t.viewGroupLabel}>
           <button id="view-list-btn" aria-pressed="true">{t.viewList}</button>
@@ -240,9 +234,8 @@ const runtimeStrings = {
       </div>
     </div>
 
-    <main>
+    <main hidden>
       <p id="status" class="sr-only" role="status" aria-live="polite"></p>
-      {!data && <p class="no-data">{t.noData}</p>}
       <section id="view-list" class="view" aria-label={t.listAriaLabel}>
         <div id="grouped">
           {
@@ -339,19 +332,64 @@ const runtimeStrings = {
     />
 
     <script is:inline>
-      // Inline because the service worker does not precache /_astro/ scripts,
-      // and an offline copy is the one most likely to be stale.
+      // Keep expiry independent of network access and cached JS bundles.
       (() => {
         const notice = document.getElementById("stale-notice");
-        if (!notice) return;
-        const dutyEnd = Number(notice.dataset.dutyEnd);
-        const check = () => {
-          notice.hidden = Date.now() < dutyEnd;
+        const end = Number(notice.dataset.dutyEnd);
+        const current = (until) => {
+          const remaining = until - Date.now();
+          return remaining > 0 && remaining <= 86_400_000;
         };
-        check();
-        if (notice.hidden) setTimeout(check, dutyEnd - Date.now());
-        // Timers pause while a phone sleeps.
+        const controls = document.querySelectorAll(".site-header__meta, .toolbar, main");
+        const dialog = document.getElementById("directions-dialog");
+        let timer;
+        let pending = false;
+
+        async function check(event) {
+          const valid = current(end);
+          notice.hidden = valid;
+          for (const el of controls) el.hidden = !valid;
+          if (!valid) {
+            document.body.classList.remove("map-view");
+            if (dialog.open) dialog.close();
+            for (const link of dialog.querySelectorAll("a")) link.removeAttribute("href");
+          }
+          clearTimeout(timer);
+          timer = setTimeout(check, valid ? Math.min(end - Date.now(), 60_000) : 60_000);
+          if (pending || (valid && event?.type !== "online") || !navigator.onLine) return;
+          pending = true;
+          try {
+            const response = await fetch("/duty.json", {
+              cache: "no-store", signal: AbortSignal.timeout(10_000),
+            });
+            if (!response.ok) return;
+            const stamp = await response.json();
+            if (!current(stamp.end)) return;
+            if (current(end) && stamp.updatedAt <= notice.dataset.updatedAt) return;
+            // A partial rollout can serve a fresh stamp alongside stale HTML.
+            const key = "eczane.reload." + location.pathname;
+            if (Date.now() - Number(sessionStorage.getItem(key)) < 30_000) return;
+            sessionStorage.setItem(key, Date.now());
+            location.reload();
+          } catch {
+            // The retry timer also covers a failed connection after wake.
+          } finally {
+            pending = false;
+          }
+        }
+
+        function guard(event) {
+          if (current(end) || !event.target.closest("main, .toolbar, dialog")) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          check();
+        }
+        for (const type of ["click", "auxclick", "contextmenu", "keydown"]) {
+          document.addEventListener(type, guard, true);
+        }
+        for (const type of ["online", "focus", "pageshow"]) window.addEventListener(type, check);
         document.addEventListener("visibilitychange", check);
+        check();
       })();
     </script>
 

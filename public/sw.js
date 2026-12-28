@@ -9,7 +9,7 @@
  *    they go straight to the network.
  */
 
-const VERSION = "v5";
+const VERSION = "dev";
 const SHELL_CACHE = `eczane-shell-${VERSION}`;
 const RUNTIME_CACHE = `eczane-runtime-${VERSION}`;
 
@@ -21,6 +21,7 @@ const SHELL_ASSETS = [
   "/en/antalya/",
   "/ru/antalya/",
   "/de/antalya/",
+  /* build assets */
   "/manifest.webmanifest",
   "/favicon.ico",
   "/favicon.svg",
@@ -66,7 +67,8 @@ async function networkFirst(request) {
   const cache = await caches.open(RUNTIME_CACHE);
   try {
     const response = await fetch(request);
-    if (response && response.ok) cache.put(request, response.clone());
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await cache.put(request, response.clone()).catch(console.warn);
     return response;
   } catch (err) {
     // Links use the bare path, but pages are cached under the slashed one.
@@ -81,7 +83,9 @@ async function networkFirst(request) {
 
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(RUNTIME_CACHE);
-  const cached = await cache.match(request);
+  // Module requests can send a different Origin header from install-time
+  // requests. The hash identifies the exact same-origin file.
+  const cached = await caches.match(request, { ignoreVary: true });
   const network = fetch(request)
     .then((response) => {
       if (response && response.ok) cache.put(request, response.clone());
@@ -102,6 +106,9 @@ self.addEventListener("fetch", (event) => {
 
   // Cross-origin (e.g. CDNs): don't interfere.
   if (url.origin !== self.location.origin) return;
+
+  // Only a live publication can trigger a reload.
+  if (url.pathname === "/duty.json") return;
 
   // HTML navigations and JSON data: network-first for fresh duty data.
   if (

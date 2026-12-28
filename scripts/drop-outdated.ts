@@ -4,8 +4,7 @@ import { dutyDateAt } from "../src/lib/duty.ts";
 
 const DATA_DIR = new URL("../src/data/", import.meta.url);
 
-// CI scrapes right before it builds. If the shift ends in between, a flagged
-// list is better than deploying an empty page.
+// CI scrapes before each build. The browser checks the shift at display time.
 if (!process.env.CI) {
   for (const file of await readdir(DATA_DIR)) {
     if (!file.endsWith(".json")) continue;
