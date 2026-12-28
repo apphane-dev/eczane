@@ -15,13 +15,10 @@ Russian and German.
   Maps, Yandex Maps or OpenStreetMap.
 - **Four languages.** Turkish, English, Russian, German. Pharmacy names and
   addresses stay as the chamber publishes them.
-- **Daily updates.** Duty changes at 08:00 Turkey time. The first update is
-  scheduled for 08:01. Runs can start hours late. When the shift ends, the
-  page marks the list as saved and links to the chamber.
-- **No backend.** Static HTML on Cloudflare Pages, with the data baked in at
-  build time.
-- **Works offline.** Installable as a PWA. With no connection, the service
-  worker serves the last loaded list. The map needs a network.
+- Duty changes at 08:00 Turkey time. The app removes expired lists and links
+  to the chamber until it can verify the current shift.
+- The installed app can show a verified list offline until the shift ends.
+  The map needs a connection.
 
 <p>
   <img src="docs/screenshot-list.webp" width="300" alt="List view: on-duty pharmacies grouped by district, each with a call button and a directions button">
@@ -45,9 +42,12 @@ npm run scrape -- antalya   # writes src/data/antalya.json
 npm run dev                 # http://localhost:4321/antalya
 ```
 
-Skip the scrape and the site still builds, showing a "no data" message. Outside
-CI, `npm run dev` and `npm run build` first delete scraped data that is not for
-the current shift, so scrape again after 08:00 Turkey time.
+The dev server serves the local snapshot. Outside CI, the dev and build
+commands discard data from other shifts. To test live recovery, run
+`npm run build` after scraping. Then run
+`npx wrangler@4 pages dev dist --ip 127.0.0.1 --port 8791` from the repository root.
+Run `npm run test:browser` in another terminal with Chromium installed for
+Playwright. The live test needs access to the chamber. `npm test` runs offline.
 
 With [mise](https://mise.jdx.dev), `mise run dev` first runs `npm ci` if
 `node_modules` is missing or older than `package-lock.json`.
@@ -63,16 +63,19 @@ With [mise](https://mise.jdx.dev), `mise run dev` first runs `npm ci` if
 
 ## How it works
 
-`scripts/scrape.ts` fetches the chamber's page and parses it with
-[cheerio](https://cheerio.js.org/). The page is server-rendered, so no headless
-browser is needed. The scraper writes a `CityData` JSON file (shape in
-`src/lib/types.ts`), and [Astro](https://astro.build) renders it into static
-pages, one per language.
+The scraper checks the chamber's PDF redirect, region and dated page headings.
+A strict majority of distinct phone numbers on the current central duty card
+must appear in the province list. The verifier checks the HTML ending and
+requires Muratpaşa, Konyaaltı, Kepez, Alanya and Manavgat. The build retries a
+failed scrape every minute for up to ten attempts.
 
-The page carries no date, so the script checks it against the chamber's
-printable duty card, a PDF named by date. If the card is not for the current
-shift, the two disagree, or a request fails, it retries every minute, 10
-attempts in all, then exits with an error so nothing is deployed.
+The browser checks the shift before showing a saved list or the deployed
+`/antalya.json`. If neither is current, it requests `/api/antalya`. This Pages
+Function fetches the two chamber documents and caches them for one minute
+per shift at each edge location. The browser loads the PDF reader on demand
+and runs the same verifier as the scraper. It retries every minute while
+data is unavailable and checks again on reconnect. Without JavaScript the
+page shows the chamber link.
 
 ```
 scripts/
@@ -91,8 +94,8 @@ src/
 public/             icons, PWA manifest, service worker (sw.js)
 ```
 
-The selectors come from the Gleam scraper on the `gleam` branch, which reads
-the same page with headless Chrome.
+Both deployment workflows run from the repository root so the CLI bundles
+`functions/api/antalya.ts` with the site. No storage binding is required.
 
 ---
 
@@ -119,20 +122,17 @@ variable.
 
 ## Adding a province
 
-The scraper handles any province in `src/lib/cities.ts`. The site renders only
-Antalya.
+The source checks and site routes are specific to Antalya.
 
 1. Add an entry to `src/lib/cities.ts` with a `slug`, a display `name`, and the
    province's on-duty pharmacy page URL, and a `dutyCardUrl` that redirects to
    a PDF card named by duty date.
 2. Run `npm run scrape -- <slug>`. It exits with an error if it parses zero
-   pharmacies. Then adapt the selectors in `scripts/scrape.ts` (`.ilce`,
+   pharmacies. Adapt the district checks and selectors in `src/lib/verify.ts` (`.ilce`,
    `.ilcebas`, `.nobetciDiv`) to the new page's markup and rerun.
 3. Check the scraper's summary line: a plausible pharmacy count, with
    coordinates on most of them.
 
-Showing the province on the site takes UI work. `CityPage.astro` reads
-`antalya.json` by name, and these all hard-code Antalya: the page routes,
-`cityPath()` and the translated titles in `src/lib/i18n.ts`, and the precache
-list in `public/sw.js`. Once the site renders the province, add
+Update the page and function routes, `src/lib/roster.ts`, `src/lib/i18n.ts`
+and the precache list in `public/sw.js`. Once the site renders the province, add
 `npm run scrape -- <slug>` to both workflows.
