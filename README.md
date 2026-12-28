@@ -42,12 +42,15 @@ npm run scrape -- antalya   # writes src/data/antalya.json
 npm run dev                 # http://localhost:4321/antalya
 ```
 
-The dev server serves the local snapshot. Outside CI, the dev and build
-commands discard data from other shifts. To test live recovery, run
-`npm run build` after scraping. Then run
-`npx wrangler@4 pages dev dist --ip 127.0.0.1 --port 8791` from the repository root.
-Run `npm run test:browser` in another terminal with Chromium installed for
-Playwright. The live test needs access to the chamber. `npm test` runs offline.
+Run `npm test` for the verifier and publication checks. To run the browser
+tests, scrape a current list, install Chromium with `npx playwright install chromium`
+and run these commands from the repository root.
+
+```sh
+npm run build
+npm run preview -- --host 127.0.0.1 --port 8791
+npm run test:browser
+```
 
 With [mise](https://mise.jdx.dev), `mise run dev` first runs `npm ci` if
 `node_modules` is missing or older than `package-lock.json`.
@@ -69,13 +72,12 @@ must appear in the province list. The verifier checks the HTML ending and
 requires Muratpaşa, Konyaaltı, Kepez, Alanya and Manavgat. The build retries a
 failed scrape every minute for up to ten attempts.
 
-The browser checks the shift before showing a saved list or the deployed
-`/antalya.json`. If neither is current, it requests `/api/antalya`. This Pages
-Function fetches the two chamber documents and caches them for one minute
-per shift at each edge location. The browser loads the PDF reader on demand
-and runs the same verifier as the scraper. It retries every minute while
-data is unavailable and checks again on reconnect. Without JavaScript the
-page shows the chamber link.
+The build writes static HTML for each language and a small `/duty.json` file
+with the shift end and verification time. The browser hides the list until
+it checks the shift. A saved page works offline during its shift. When the
+shift ends, the page hides the cards and actions and links to the chamber.
+It checks the publication time every minute and reloads when the site has a
+current list. It also checks for corrections when the connection returns.
 
 ```
 scripts/
@@ -94,15 +96,12 @@ src/
 public/             icons, PWA manifest, service worker (sw.js)
 ```
 
-Both deployment workflows run from the repository root so the CLI bundles
-`functions/api/antalya.ts` with the site. No storage binding is required.
-
 ---
 
 ## Deployment
 
-Two GitHub Actions workflows scrape, build, and deploy `dist/` to the
-Cloudflare Pages project `eczane` with `wrangler`:
+Both workflows scrape the chamber, build the static site, check that the
+shift is still current and publish `dist/` to the `eczane` project.
 
 | Workflow          | Trigger (Turkey time)                                       |
 | :---------------- | :---------------------------------------------------------- |
@@ -117,6 +116,34 @@ variable.
 > **Never commit scraped data.** `src/data/*.json` is git-ignored on purpose.
 > Rosters change daily, and a committed snapshot ships to production whenever a
 > build runs before the scraper.
+
+### Independent publication timer
+
+On one always-on Linux host, the user timer checks the published shift at
+08:00 Turkey time. It checks every three minutes during the first hour and
+every 15 minutes after that. If the shift is stale and no update is pending,
+it dispatches `update-data.yml` on `main`. A failed read leaves the site
+unchanged. The next timer tick retries. A late chamber publication or a
+queued build can delay the list.
+
+After deploying the site, use an account with a persistent user service
+manager, Node.js 22.12 or newer and `gh` authenticated for workflow dispatch.
+Run the first command without `--dispatch` to check the published file safely.
+Run the install commands from the repository root. Enabling the timer can
+start a production update immediately.
+
+```sh
+node --experimental-strip-types ops/refresh.mts
+install -Dm644 ops/refresh.mts ~/.local/share/eczane/ops/refresh.mts
+install -Dm644 src/lib/duty.ts ~/.local/share/eczane/src/lib/duty.ts
+install -Dm644 -t ~/.config/systemd/user ops/eczane-refresh.{service,timer}
+systemctl --user daemon-reload
+systemctl --user enable --now eczane-refresh.timer
+systemctl --user list-timers eczane-refresh.timer
+```
+
+Check results with `journalctl --user -u eczane-refresh.service`. Stop future
+checks with `systemctl --user disable --now eczane-refresh.timer`.
 
 ---
 

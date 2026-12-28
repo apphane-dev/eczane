@@ -20,9 +20,12 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -42,6 +45,9 @@ jobs:
 
       - name: Build site
         run: npm run build
+
+      - name: Check the shift after the build
+        run: node --experimental-strip-types ops/refresh.mts --check-build
 
       - name: Deploy to Cloudflare Pages
         # Call wrangler directly rather than via cloudflare/wrangler-action.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the published Antalya shift at 08:00 and after missed updates
+
+[Timer]
+OnCalendar=*-*-* 05:00/3:00 UTC
+OnCalendar=*-*-* *:00/15:00 UTC
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

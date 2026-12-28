@@ -1,0 +1,8 @@
+[Unit]
+Description=Request a verified Antalya build when the published shift is stale
+
+[Service]
+Type=oneshot
+TimeoutStartSec=90
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node --experimental-strip-types %h/.local/share/eczane/ops/refresh.mts --dispatch
