@@ -3,6 +3,10 @@ import { test } from "node:test";
 
 import { dutyCardPhones } from "../src/lib/duty-card.ts";
 
+import { cardDate } from "../src/lib/chamber.ts";
+import { getCity } from "../src/lib/cities.ts";
+import { dutyDateAt, dutyEnd } from "../src/lib/duty.ts";
+
 const first = "TEL:0(242) 111-22-33";
 const second = "TEL:0(242) 444-55-66";
 const page = (date: string, ...phones: string[]) =>
@@ -56,10 +60,6 @@ test("rejects a different date or a target page with no phones", () => {
   );
 });
 
-import { cardDate } from "../src/lib/chamber.ts";
-import { getCity } from "../src/lib/cities.ts";
-import { dutyDateAt, dutyEnd } from "../src/lib/duty.ts";
-
 test("08:00 in Istanbul starts a new shift, including at the year boundary", () => {
   const end = Date.parse("2027-01-01T08:00:00+03:00");
   assert.equal(dutyEnd("2026-12-31"), end);
@@ -72,7 +72,7 @@ test("only follow dated PDF redirects within the chamber origin", () => {
   const path = "/Upload/Nobet/20261228-18.pdf?t=123";
   assert.equal(cardDate(path, city), "2026-12-28");
   for (const url of ["https://example.org" + path, "//example.org" + path,
-    "/Upload/Nobet/today.pdf", "/other" + path]) {
+    "/Upload/Nobet/today.pdf", "/Upload/Nobet/20261228-1.pdf", "/other" + path]) {
     assert.throws(() => cardDate(url, city));
   }
 });

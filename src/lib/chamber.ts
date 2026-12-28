@@ -11,11 +11,13 @@ async function request(url: string) {
 
 export function cardDate(location: string, city: CityDefinition) {
   const url = new URL(location, city.dutyCardUrl);
-  const match = url.pathname.match(/^\/Upload\/Nobet\/(\d{4})(\d{2})(\d{2})-\d+\.pdf$/);
-  if (!match || url.origin !== new URL(city.dutyCardUrl).origin || url.username || url.password) {
+  const match = url.pathname.match(/^\/Upload\/Nobet\/(\d{4})(\d{2})(\d{2})-(\d+)\.pdf$/);
+  const source = new URL(city.dutyCardUrl);
+  if (!match || url.origin !== source.origin || url.username || url.password ||
+      match[4] !== source.searchParams.get("bolgeIdleri")) {
     throw new Error("Unexpected chamber duty card URL");
   }
-  return match.slice(1).join("-");
+  return match.slice(1, 4).join("-");
 }
 
 export async function fetchSources(city: CityDefinition) {

@@ -26,6 +26,7 @@ function parseCoordinates(
 }
 
 function parsePharmacies(html: string, province: string): Pharmacy[] {
+  if (!/<\/html>\s*$/i.test(html)) throw new Error("Incomplete chamber document");
   const $ = cheerio.load(html);
   const pharmacies: Pharmacy[] = [];
 
@@ -78,7 +79,7 @@ function parsePharmacies(html: string, province: string): Pharmacy[] {
               : "Adres bilgisi bulunamadı";
         }
 
-        if (!name) return;
+        if (!name || !district) throw new Error("Incomplete pharmacy card");
 
         pharmacies.push({
           name,
@@ -91,6 +92,12 @@ function parsePharmacies(html: string, province: string): Pharmacy[] {
       });
   });
 
+  // The PDF covers central Antalya only. A matching city centre alone
+  // cannot establish that the province list arrived intact.
+  const districts = new Set(pharmacies.map(p => p.district));
+  for (const district of ["Muratpaşa", "Konyaaltı", "Kepez", "Alanya", "Manavgat"]) {
+    if (!districts.has(district)) throw new Error(`Missing district: ${district}`);
+  }
   return pharmacies;
 }
 
@@ -99,16 +106,19 @@ export async function verifyRoster(
   province: string,
 ): Promise<CityData> {
   const { text: pages } = await extractText(new Uint8Array(pdf), { mergePages: false });
+  return verifyPages({ dutyDate, html, updatedAt }, pages, province, Date.now());
+}
+
+export function verifyPages(
+  { dutyDate, html, updatedAt }: Omit<Awaited<ReturnType<typeof fetchSources>>, "pdf">,
+  pages: string[],
+  province: string,
+  now: number,
+): CityData {
   const phones = dutyCardPhones(pages, dutyDate);
   const pharmacies = parsePharmacies(html, province);
-  if (pharmacies.length === 0) {
-    throw new Error(
-      "No pharmacies were parsed -- the page structure may have changed.",
-    );
-  }
-
-  // The page itself is undated, so match it against the dated card. Rosters
-  // rotate daily; a majority tolerates a single late edit to either one.
+  // The card covers central districts. Allow late edits only while a
+  // strict majority of its distinct phones still appears in the HTML.
   const listed = new Set(pharmacies.map((p) => p.phone));
   const matched = phones.filter((phone) => listed.has(phone)).length;
   if (matched * 2 <= phones.length) {
@@ -117,7 +127,7 @@ export async function verifyRoster(
     );
   }
 
-  if (dutyDate !== dutyDateAt(Date.now()) || dutyDate !== dutyDateAt(Date.parse(updatedAt))) {
+  if (dutyDate !== dutyDateAt(now) || dutyDate !== dutyDateAt(Date.parse(updatedAt))) {
     throw new Error("Duty card is outside the current shift");
   }
   return { province, updatedAt, dutyDate, pharmacies };
